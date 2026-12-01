@@ -162,6 +162,21 @@ Recall theo kiểu tấn công (B): `udp_lowrate` 1.00 · `udp_flood` 0.99 · `i
 3. Hạ ngưỡng/`class_weight` không giúp: đổi recall lấy FP (FP lại chủ yếu ở cổng victim) → vấn đề nằm ở **feature**, không phải ở cân bằng lớp.
 4. Dự đoán trước đó: A và B nằm trong khoảng dự đoán; `udp_lowrate` dễ hơn dự đoán (gói 554B rất khác TCP bulk 1.5KB).
 
+### Model đã train lại (commit `0ed713b`, 2026-12-01 18:30, trên VM, sklearn 1.9.1)
+
+`models/randomforest_model.joblib` train trên 11.396 mẫu v2, tập test 25% (2.849 mẫu) – tái hiện được trên Windows, trùng khớp từng ô:
+
+| | Đoán 0 | Đoán 1 |
+|---|---|---|
+| Thật 0 | 2682 | 13 |
+| Thật 1 | 4 | 150 |
+
+Accuracy 0.9940 · Precision 0.9202 · **Recall 0.9740** · F1 0.9464 (chia ngẫu nhiên). Chia theo `round`: Recall 0.878 · Precision 0.890 · F1 0.884.
+
+`plot_confusion_matrix.py` đã sửa `test_size` 0.2 → 0.25 cho khớp `train.py` (bản 0.2 lấy ~3/4 tập test từ dữ liệu đã train).
+
+⚠️ 5 model còn lại trong `models/` (DecisionTree, KNN, LogisticRegression, NaiveBayes, SVM) **vẫn train trên dữ liệu v1** (936 mẫu, 2026-11-24, recall 0.45–0.55); `models_test/` là model cũ hơn nữa (2026-11-14). Bridge dùng RandomForest nên không ảnh hưởng, nhưng `/models` và `/models/{type}/activate` sẽ trả về model cũ → train lại `--all` hoặc xóa.
+
 ### Giai đoạn 3 – Feature & huấn luyện (1–2 ngày)
 
 **Ưu tiên mới (từ kết quả v2):**
@@ -193,6 +208,7 @@ Recall theo kiểu tấn công (B): `udp_lowrate` 1.00 · `udp_flood` 0.99 · `i
 |---|---|---|
 | 1. Xác nhận chẩn đoán | ✅ Phần offline xong (còn kiểm chứng iperf3 trên VM) | Baseline 0.545 → 1.000 holdout / 0.95 CV sau khi bỏ nhãn sai |
 | 2. Sửa dữ liệu | ✅ Xong (commit `6160e92`) | 11.396 dòng, 615 nhãn 1 (5,4%), 30 vòng, 0 nhãn 1 có pps < 50. Recall 0.545 → 0.878 (chia theo round) / 0.974 (chia ngẫu nhiên) |
+| 3a. Train lại RF trên v2 | ✅ Xong (`0ed713b`) | Recall 0.974 / F1 0.946 (ngẫu nhiên); 0.878 / 0.884 (theo round). 5 model khác còn cũ |
 | 3. Feature & train | ⏳ Tiếp theo | Ưu tiên: B7 (không chặn victim), F5 (feature theo đích), F1, M3 (chia theo round) |
 | 4. Logic bridge | ⏳ | |
 | 5. Đánh giá E2E | ⏳ | |
