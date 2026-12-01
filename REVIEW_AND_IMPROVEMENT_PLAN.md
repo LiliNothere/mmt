@@ -134,9 +134,41 @@ Kết luận:
 | — | `docker/Dockerfile.mininet`, `deploy/install_ubuntu.sh` | Cài thêm `hping3`, `wget`. |
 
 Đã kiểm tra offline: compile OK; unit test logic tính rate (timestamp, stale, clip) và logic gán nhãn (attacker im lặng, ranh giới pha, mẫu stale) đều pass.
-**Còn lại (cần VM):** build lại image mininet, chạy collector + generator, xác nhận log không có "server is busy", rồi chạy `scripts/check_label_noise.py data/FlowStatsfile_v2.csv` và vẽ phân phối pps theo `attack_type`.
+**Còn lại (cần VM):** build lại image mininet, chạy collector + generator, xác nhận log không có "server is busy", rồi chạy `scripts/check_label_noise.py data/FlowStatsfile.csv` và vẽ phân phối pps theo `attack_type`.
+
+**Ghi nhận khi chạy thật (2026-12-01):**
+- Lượt thu thập thực tế ghi vào `data/FlowStatsfile.csv` (không phải `_v2`) để khớp `config.ini`/`DATASET_PATH`.
+- Lỗi: vòng lặp HTTP benign thoát ngay (shell ngoài đã thay `$end` thành chuỗi rỗng) → đã sửa trong code (`timeout … sh -c '…'`), lượt đang chạy vẫn dùng code cũ. Không ảnh hưởng nhãn, chỉ thiếu traffic HTTP.
+- Tấn công iperf3 UDP nhiều máy: máy đầu làm nghẽn link victim, các máy sau treo ở bước bắt tay TCP nên process vẫn sống nhưng không gửi gì → C1 loại đúng. Lần sau: chuyển các kiểu `udp_*` sang `hping3 --udp` (không cần bắt tay).
+- Dự đoán kết quả (RF, tham số hiện tại): recall 0.85–0.93, precision 0.90–0.97, F1 0.88–0.95 khi chia ngẫu nhiên; thấp hơn vài % khi chia theo `round`. Ca khó: `udp_lowrate`, `syn/icmp_flood` ở mức `u1000`.
+
+### Kết quả dataset v2 (2026-12-02) – `scripts/evaluate_dataset.py`
+
+Dataset: 11.396 dòng, 615 nhãn 1 (5,4%), 30 vòng, 30/30 pha tấn công chạy thật (`attackers_failed: 0`), **0 mẫu nhãn 1 có pps < 50** → nhãn sạch. 5 feature L4 vẫn hằng số (F1 chưa sửa).
+
+| Cách đánh giá (RF, tham số hiện tại) | Accuracy | Precision | Recall | F1 | FP | FN |
+|---|---|---|---|---|---|---|
+| v1 (dữ liệu cũ, chia ngẫu nhiên) | 0.979 | 1.000 | 0.545 | 0.706 | 0 | 5 |
+| A. v2, chia ngẫu nhiên (như `train.py`) | 0.994 | 0.920 | **0.974** | 0.946 | 13 | 4 |
+| B. v2, chia theo `round` (5-fold) | 0.988 | 0.890 | **0.878** | 0.884 | 67 | 75 |
+| C. B + `class_weight=balanced_subsample` | 0.986 | 0.863 | 0.889 | 0.876 | 87 | 68 |
+| C + ngưỡng 0.2 | – | 0.802 | 0.937 | 0.864 | 142 | – |
+
+Recall theo kiểu tấn công (B): `udp_lowrate` 1.00 · `udp_flood` 0.99 · `icmp_flood` 0.90 · `udp_small` 0.87 · **`syn_flood` 0.56**.
+
+**Phát hiện quan trọng:**
+1. **62/67 FP là cổng của chính victim** trong `icmp_flood`/`syn_flood`: victim tự trả echo-reply / SYN-ACK cho mỗi gói tấn công → lưu lượng *vào switch* từ cổng victim giống hệt cổng attacker. Nhãn 0 là **đúng**, nhưng feature chỉ đo ingress theo cổng **không thể** phân biệt. Nguy hiểm khi mitigation: bridge có thể **chặn chính victim**.
+2. **`syn_flood` bị bỏ sót** vì hping3 trong VM chỉ đạt ~85–1.480 pps (median 461), thấp hơn thiết kế (1k–10k pps) và trùng vùng benign (p99.9 = 484 pps).
+3. Hạ ngưỡng/`class_weight` không giúp: đổi recall lấy FP (FP lại chủ yếu ở cổng victim) → vấn đề nằm ở **feature**, không phải ở cân bằng lớp.
+4. Dự đoán trước đó: A và B nằm trong khoảng dự đoán; `udp_lowrate` dễ hơn dự đoán (gói 554B rất khác TCP bulk 1.5KB).
 
 ### Giai đoạn 3 – Feature & huấn luyện (1–2 ngày)
+
+**Ưu tiên mới (từ kết quả v2):**
+- **F5 – feature theo đích:** thêm `port_is_top_dst` (host của cổng là IP nhận nhiều traffic nhất, theo ACL counter `vlan_acl`) và/hoặc `rx_tx_ratio` từ port stats (`of_port_rx/tx_packets`). Cần thu thập lại (collector phải ghi các cột này + cột `victim`).
+- **B7 – rào an toàn trong bridge (làm ngay, không cần model mới):** không bao giờ chặn cổng mà host của nó là victim IP đang bị tấn công.
+- **G6 – sinh dữ liệu:** đo pps thật của hping3 và chỉnh `-i` / dùng `--flood` có giới hạn; chuyển `udp_*` sang `hping3 --udp` (tránh máy tấn công iperf3 bị treo ở bước bắt tay).
+- **C5 – collector:** ghi cột `victim` để biết cổng victim khi phân tích.
 1. K1/F1: bỏ 5 feature hằng 0; F3: thêm feature ngữ cảnh/thời gian.
 2. K2: `class_weight="balanced"`.
 3. M3/M4: `StratifiedGroupKFold` theo `round`.
@@ -160,7 +192,7 @@ Kết luận:
 | Giai đoạn | Trạng thái | Kết quả |
 |---|---|---|
 | 1. Xác nhận chẩn đoán | ✅ Phần offline xong (còn kiểm chứng iperf3 trên VM) | Baseline 0.545 → 1.000 holdout / 0.95 CV sau khi bỏ nhãn sai |
-| 2. Sửa dữ liệu | 🟡 Code xong, chưa thu thập trên VM | Chờ `FlowStatsfile_v2.csv` |
-| 3. Feature & train | ⏳ | |
+| 2. Sửa dữ liệu | ✅ Xong (commit `6160e92`) | 11.396 dòng, 615 nhãn 1 (5,4%), 30 vòng, 0 nhãn 1 có pps < 50. Recall 0.545 → 0.878 (chia theo round) / 0.974 (chia ngẫu nhiên) |
+| 3. Feature & train | ⏳ Tiếp theo | Ưu tiên: B7 (không chặn victim), F5 (feature theo đích), F1, M3 (chia theo round) |
 | 4. Logic bridge | ⏳ | |
 | 5. Đánh giá E2E | ⏳ | |

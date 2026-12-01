@@ -157,8 +157,10 @@ def start_benign(net, clients, pool, dur, rnd, ph):
         elif kind == 'tcp_light':
             cmd = f'iperf3 -c {vip} -p {pool.take(victim)} -t {dur} -b {random.choice([1, 2, 4])}M -l 1000'
         elif kind == 'http':
-            cmd = (f'bash -c "end=$((SECONDS+{dur})); while [ $SECONDS -lt $end ]; do '
-                   f'wget -q -O /dev/null http://{vip}:8000/ ; sleep 0.{random.randint(1, 9)}; done" wget_loop')
+            # Single quotes: the outer popen shell must not expand anything here
+            # (v1 used "..." and the outer shell expanded $end to '' -> loop died).
+            cmd = (f"timeout {dur} sh -c 'while :; do wget -q -O /dev/null http://{vip}:8000/; "
+                   f"sleep 0.{random.randint(1, 9)}; done' wget_loop")
         else:
             cmd = f'ping -c {dur * 2} -i 0.5 {vip}'
         procs.append((name, start(h, cmd, tag), tag))

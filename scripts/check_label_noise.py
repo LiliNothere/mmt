@@ -6,7 +6,7 @@ from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val
 from sklearn.metrics import confusion_matrix, recall_score, precision_score
 F=['tp_src','tp_dst','ip_proto','icmp_code','icmp_type','packet_count_per_second','byte_count_per_second','avg_packet_size']
 P=dict(n_estimators=100,criterion='entropy',max_depth=10,min_samples_split=5,min_samples_leaf=2,random_state=42,n_jobs=-1)
-df=pd.read_csv(sys.argv[1])
+df=pd.read_csv(sys.argv[1] if len(sys.argv) > 1 else "data/FlowStatsfile.csv")
 def run(name,d):
     X=d[F].values.astype(float); y=d.label.values
     Xtr,Xte,ytr,yte=train_test_split(X,y,test_size=0.25,random_state=42,stratify=y)
