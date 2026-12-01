@@ -12,6 +12,8 @@ RUN apt-get update && apt-get install -y \
     iproute2 \
     net-tools \
     iperf3 \
+    hping3 \
+    wget \
     tcpdump \
     wireshark-common \
     curl \

@@ -67,6 +67,8 @@ apt-get install -y \
     iproute2 \
     net-tools \
     iperf3 \
+    hping3 \
+    wget \
     tcpdump \
     curl \
     git \

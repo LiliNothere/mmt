@@ -335,6 +335,16 @@ DDoS-Attack-Detection-and-Mitigation-main/
 - **Features / training**: the model uses only rate-based features (no `timestamp`/`datapath_id`). Re-collect
   data with `integration/collect_dataset.py` + `scripts/gen_dataset.py`, then
   `docker compose run --rm ml-bridge python -m ml_service.train --all`.
+- **Dataset v2** (label-quality fixes, see `REVIEW_AND_IMPROVEMENT_PLAN.md`): needs `hping3` + `wget` on the
+  Mininet host. Start the collector first, then the generator:
+  ```bash
+  docker exec ddos-ml-bridge python -m integration.collect_dataset --out /app/data/FlowStatsfile_v2.csv --duration 9000
+  sudo python3 scripts/gen_dataset.py 30 --seed 1        # ~30 rounds x ~2.5 min
+  ```
+  The generator only talks to the victim of each host's own subnet (no inter-VLAN routing) and labels an
+  attacker only after its process is confirmed running; the collector drops rows whose window crosses a phase
+  boundary, stale Gauge samples, and "attackers" below `--min-attack-pps`. New columns: `interval_sec`,
+  `round`, `phase_id`, `mode`, `attack_type`.
 - **Known limitation**: inter-VLAN routing does not work: the same VIP/`faucet_mac` is installed on all six
   non-stacked switches, so the destination host's ARP reply is consumed by the nearest switch.
 

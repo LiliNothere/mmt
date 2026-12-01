@@ -154,8 +154,13 @@ class FaucetClient:
           (ACL rule counters; used to identify the victim IP)
         """
         try:
-            pkts = await self._prom_query('{__name__=~"flow_packet_count_(vlan|vlan_acl)"}')
-            byts = await self._prom_query('{__name__=~"flow_byte_count_(vlan|vlan_acl)"}')
+            # ONE range query for both counters: packet and byte samples then come
+            # from the same Gauge scrape, and we get each sample's real timestamp
+            # (an instant query only returns the evaluation time). Two separate
+            # queries could straddle a scrape and give byte/packet deltas from
+            # different intervals (avg_packet_size > MTU).
+            series = await self._prom_query(
+                '{__name__=~"flow_(packet|byte)_count_(vlan|vlan_acl)"}[30s]')
 
             def key_of(metric: Dict[str, str]) -> str:
                 lbl = {k: v for k, v in metric.items() if k != '__name__'}
@@ -163,17 +168,33 @@ class FaucetClient:
                     .rsplit('flow_byte_count_', 1)[-1]
                 return table + '|' + '|'.join(f"{k}={lbl[k]}" for k in sorted(lbl))
 
-            byte_by_key = {key_of(r['metric']): int(float(r['value'][1])) for r in byts}
+            def last_sample(r):
+                vals = r.get('values') or ([r['value']] if 'value' in r else [])
+                if not vals:
+                    return None, None
+                ts, v = vals[-1]
+                return float(ts), int(float(v))
+
+            pkts, byte_by_key = [], {}
+            for r in series:
+                ts, v = last_sample(r)
+                if ts is None:
+                    continue
+                if r['metric'].get('__name__', '').startswith('flow_byte_count_'):
+                    byte_by_key[key_of(r['metric'])] = (ts, v)
+                else:
+                    pkts.append((r['metric'], ts, v))
+
             trunk = settings.faucet_trunk_port_threshold
-            now = time.time()
             flows: Dict[str, FlowStat] = {}
 
-            for r in pkts:
-                m = r['metric']
+            for m, sample_ts, packets in pkts:
                 table = m.get('__name__', '').replace('flow_packet_count_', '')
                 switch = m.get('dp_name', m.get('dp_id', 'unknown'))
-                packets = int(float(r['value'][1]))
                 k = key_of(m)
+                b_ts, byte_val = byte_by_key.get(k, (None, 0))
+                if b_ts is not None and b_ts != sample_ts:
+                    continue  # counters from different scrapes: skip this poll
 
                 def to_int(v, base=10):
                     try:
@@ -205,10 +226,10 @@ class FaucetClient:
                     icmpv4_type=to_int(m.get('icmpv4_type')) if 'icmpv4_type' in m else None,
                     icmpv4_code=to_int(m.get('icmpv4_code')) if 'icmpv4_code' in m else None,
                     packet_count=packets,
-                    byte_count=byte_by_key.get(k, 0),
+                    byte_count=byte_val,
                     priority=to_int(m.get('priority')),
                     cookie=to_int(m.get('cookie')),
-                    timestamp=now,
+                    timestamp=sample_ts,  # Gauge scrape time of this sample
                 )
             return list(flows.values())
 
